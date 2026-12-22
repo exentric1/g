@@ -1,0 +1,264 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TimeControlCategory {
+  BULLET
+  BLITZ
+  RAPID
+  CLASSICAL
+}
+
+enum GameStatus {
+  WAITING
+  ACTIVE
+  CHECKMATE
+  STALEMATE
+  DRAW_AGREEMENT
+  INSUFFICIENT_MATERIAL
+  THREEFOLD_REPETITION
+  FIFTY_MOVE_RULE
+  RESIGNATION
+  TIMEOUT
+  ABORTED
+}
+
+enum FriendshipStatus {
+  PENDING
+  ACCEPTED
+  BLOCKED
+}
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  emailVerified  DateTime?
+  passwordHash   String
+  username       String    @unique
+  role           String    @default("USER")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  profile        Profile?
+  settings       UserSettings?
+  ratings        Rating[]
+  ratingHistory  RatingHistory[]
+  whiteGames     Game[]    @relation("WhitePlayer")
+  blackGames     Game[]    @relation("BlackPlayer")
+  sentRequests   FriendRequest[] @relation("SentRequests")
+  recvRequests   FriendRequest[] @relation("RecvRequests")
+  messages       Message[]
+  notifications  Notification[]
+  achievements   UserAchievement[]
+  puzzleAttempts PuzzleAttempt[]
+  savedOpenings  SavedOpening[]
+  participants   TournamentParticipant[]
+}
+
+model Profile {
+  userId      String   @id
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  avatarUrl   String?
+  country     String?  @db.VarChar(2)
+  bio         String?  @db.VarChar(300)
+  isPrivate   Boolean  @default(false)
+}
+
+model Rating {
+  id        String              @id @default(cuid())
+  userId    String
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category  TimeControlCategory
+  elo       Int                 @default(1200)
+  peakElo   Int                 @default(1200)
+  games     Int                 @default(0)
+  wins      Int                 @default(0)
+  losses    Int                 @default(0)
+  draws     Int                 @default(0)
+
+  @@unique([userId, category])
+  @@index([category, elo(sort: Desc)])
+}
+
+model RatingHistory {
+  id        String              @id @default(cuid())
+  userId    String
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  gameId    String?
+  game      Game?               @relation(fields: [gameId], references: [id], onDelete: SetNull)
+  category  TimeControlCategory
+  oldElo    Int
+  newElo    Int
+  delta     Int
+  createdAt DateTime            @default(now())
+
+  @@index([userId, category, createdAt])
+}
+
+model Game {
+  id            String              @id @default(cuid())
+  whiteId       String?
+  blackId       String?
+  white         User?               @relation("WhitePlayer", fields: [whiteId], references: [id], onDelete: SetNull)
+  black         User?               @relation("BlackPlayer", fields: [blackId], references: [id], onDelete: SetNull)
+  category      TimeControlCategory
+  initialMs     Int
+  incrementMs   Int
+  rated         Boolean             @default(true)
+  status        GameStatus          @default(WAITING)
+  pgn           String              @default("")
+  fen           String
+  whiteTimeMs   Int
+  blackTimeMs   Int
+  lastMoveAt    DateTime?
+  analysisJson  Json?
+  createdAt     DateTime            @default(now())
+  endedAt       DateTime?
+
+  moves         GameMove[]
+  ratingHistory RatingHistory[]
+
+  @@index([whiteId, createdAt(sort: Desc)])
+  @@index([blackId, createdAt(sort: Desc)])
+  @@index([status, category])
+}
+
+model GameMove {
+  id         String   @id @default(cuid())
+  gameId     String
+  game       Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  ply        Int
+  san        String
+  uci        String
+  fenAfter   String
+  timeLeftMs Int
+  evalCp     Int?
+  createdAt  DateTime @default(now())
+
+  @@unique([gameId, ply])
+}
+
+model FriendRequest {
+  id         String           @id @default(cuid())
+  senderId   String
+  receiverId String
+  sender     User             @relation("SentRequests", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver   User             @relation("RecvRequests", fields: [receiverId], references: [id], onDelete: Cascade)
+  status     FriendshipStatus @default(PENDING)
+  createdAt  DateTime         @default(now())
+
+  @@unique([senderId, receiverId])
+  @@index([receiverId, status])
+}
+
+model UserSettings {
+  userId             String  @id
+  user               User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  theme              String  @default("dark")
+  boardTheme         String  @default("green")
+  pieceSet           String  @default("neo")
+  boardSize          Int     @default(100)
+  animationMs        Int     @default(180)
+  soundEnabled       Boolean @default(true)
+  soundVolume        Float   @default(0.7)
+  showCoordinates    Boolean @default(true)
+  highlightLastMove  Boolean @default(true)
+  highlightLegal     Boolean @default(true)
+  autoFlip           Boolean @default(true)
+  confirmMoves       Boolean @default(false)
+  locale             String  @default("ru")
+}
+
+model Tournament {
+  id           String                  @id @default(cuid())
+  title        String
+  format       String
+  category     TimeControlCategory
+  startsAt     DateTime
+  endsAt       DateTime?
+  status       String                  @default("SCHEDULED")
+  participants TournamentParticipant[]
+}
+
+model TournamentParticipant {
+  id           String     @id @default(cuid())
+  tournamentId String
+  userId       String
+  tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  score        Float      @default(0)
+  streak       Int        @default(0)
+  tiebreak     Float      @default(0)
+
+  @@unique([tournamentId, userId])
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  senderId  String
+  sender    User     @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  roomId    String
+  body      String   @db.VarChar(1000)
+  createdAt DateTime @default(now())
+
+  @@index([roomId, createdAt])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  payload   Json
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+}
+
+model Achievement {
+  id          String            @id @default(cuid())
+  code        String            @unique
+  title       String
+  description String
+  users       UserAchievement[]
+}
+
+model UserAchievement {
+  userId        String
+  achievementId String
+  unlockedAt    DateTime    @default(now())
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement   Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@id([userId, achievementId])
+}
+
+model PuzzleAttempt {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  puzzleId  String
+  solved    Boolean
+  ratingTag String
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model SavedOpening {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eco       String
+  name      String
+  movesUci  String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, eco, movesUci])
+}
